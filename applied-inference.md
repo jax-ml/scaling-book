@@ -99,7 +99,7 @@ Let's start with a simple question: **what hardware should we serve on?** The an
 | ------------ | :------------------: | :-------------------------: | :-----------: |
 | H100         |        9.9e14        |            $10.8            |    3.3e17     |
 | v5p          |       4.59e14        |            $4.2             |    3.9e17    |
-| v5e          |       1.97e14        |            $1.2             |  **5.8e17**  |
+| v5e          |       1.97e14        |            $1.2             |  **5.9e17**  |
 
 Each TPU v5e has 16GB of HBM which will require us to shard our model fairly aggressively. Let's start by thinking about some basic quantities that might matter for us:
 
@@ -133,7 +133,7 @@ $$\begin{align*}
 \tiny \text{Theoretical Step Time (General)} = \underbrace{\frac{\text{Batch Size} \times \text{KV Cache Size}}{\tiny \text{Total Memory Bandwidth}}}_{\text{Attention (always bandwidth-bound)}} + \underbrace{\max\left(\frac{2 \times \text{Batch Size} \times \text{Parameter Count}}{\text{Total FLOPs/s}}, \frac{\text{Parameter Size}}{\text{Total Memory Bandwidth}}\right)}_{\tiny \text{MLP (can be compute-bound)}}
 \end{align*}$$
 
-Here our critical batch size will be about 120 since our parameters are in int8 but our FLOPs are in bfloat16. We could also manually calculate the RHS maximum, but that's basically a calculation we've already done several times. **So we're well into the memory-bound regime for both our matmul and our FLOPs.**
+Here our critical batch size will be about 120 since our parameters are in int8 but our FLOPs are in bfloat16. We could also manually calculate the RHS maximum, but that's basically a calculation we've already done several times. **So we're well into the memory-bound regime for both our MLP and attention.**
 
 Strictly looking at memory bandwidth then, our step time is basically `(KV size + param size) / (8 * HBM bandwidth) = 112e9 / (8 * 8.2e11) = 17ms`. **So theoretically our step time is about 17ms.** Our throughput would be `32 / .017 = 1882 tokens / sec`, or `1882 / 8 = 235 tokens / sec / chip`.
 
@@ -173,7 +173,7 @@ This is easy! If we're OK with a tiny batch size then the only limit is fitting 
 | :---: | :--------: | :---------------------: | :----------: | :--------------: | :-------------------------: | :----------------: |
 | bf16  |   140GB    |          324kB          |     8.75     |  4x4 = 16 chips  |             116             |         43         |
 | int8  |    70GB    |          162kB          |     4.38     |  4x2 = 8 chips   |             58              |         43         |
-| int4  |    35GB    |          81kB           |     2.81     |  2x2 = 4 chips   |             29              |         43         |
+| int4  |    35GB    |          81kB           |     2.19     |  2x2 = 4 chips   |             29              |         43         |
 
 That's pretty cool! It tells us we could fit LLaMA 70B on a TPU v5e 2x2 if we wanted to. Except you'll notice the number of KV caches is very small. That's our batch size! That means we'll be getting terrible FLOPs utilization. We'd be very happy to use a larger topology in order to push our batch size up to 240.
 
@@ -191,7 +191,7 @@ This is also easy, since we're picking our batch size to fill up all our HBM! Th
 
 Likewise, in the FLOPs-bound regime (e.g. training or big-batch inference), we can use the $$\text{Total FLOPs} / (N \cdot C) = 2 \cdot \text{param count} \cdot B / (N \cdot C)$$ lower bound, which assumes no communication.
 
-**Question:** For each of these, what throughput per chip does this give us (in terms of queries / chip)? *You can assume our median decode length is 512 tokens.*
+**Question:** For each of these, what throughput per chip does this give us (in terms of queries / sec / chip)? *You can assume our median decode length is 512 tokens.*
 
 {% details Answer %}
 
@@ -217,7 +217,7 @@ If we used a 4x8 slice in bfloat16, we would have 372GB remaining for KV caches,
 
 |       dtype       | QPS / chip |
 | :---------------: | :--------: |
-| bfloat16 (on 4x8) |    0.44    |
+| bfloat16 (on 4x8) |    0.45    |
 |   int8 (on 4x4)   |    0.90    |
 |   int4 (on 2x4)   |    1.80    |
 
@@ -241,7 +241,7 @@ However, as we've discussed, when our batch size is small we can often do more m
 
 $$\begin{align*}T_\text{ici comms} = \frac{2BD}{W_\text{ici}} && T_\text{hbm comms} = \frac{2DF}{Y \cdot W_\text{hbm}} && T_\text{math} = \frac{2BDF}{Y \cdot C}\end{align*}$$
 
-For a `4x8`, this would give us $T_\text{ici comms}$ = `(2 * 64 * 8192) / 9e10 = 11us`, $T_\text{hbm comms}$ = `(2 * 8192 * 28,672) / (32 * 8.2e11) = 18us`, and $T_\text{math}$ = `(2 * 64 * 8192 * 28,672) / (32 * 1.97e14) = 4us`, so in theory we're still HBM bandwidth bound, which is great! *Note that scaling up from a `4x4` to a `4x8` probably isn't helpful from a throughput standpoint, but it'll reduce our latency!*
+For a `4x8`, this would give us $T_\text{ici comms}$ = `(2 * 64 * 8192) / 9e10 = 12us`, $T_\text{hbm comms}$ = `(2 * 8192 * 28,672) / (32 * 8.2e11) = 18us`, and $T_\text{math}$ = `(2 * 64 * 8192 * 28,672) / (32 * 1.97e14) = 5us`, so in theory we're still HBM bandwidth bound, which is great! *Note that scaling up from a `4x4` to a `4x8` probably isn't helpful from a throughput standpoint, but it'll reduce our latency!*
 
 If we look at the int8 and int4 configs, we _can_ do those with pure model parallelism. So we've hit a point at which quantization actually gives us a meaningful advantage beyond faster FLOPs: it lets us use a larger batch size before we become comms-bound. **So the end of this story is that we can't achieve peak throughput on a 4x8, but for the int8 and int4 configs we could do pure model parallelism.**
 
@@ -273,7 +273,7 @@ This is kind of straightforward. Since we have a median decode length of 4096 to
 
 {% details Answer %}
 
-This is kind of a fun question. Let $P$ be the number of prefill servers and $G$ be the number of generate servers. So generally speaking, this is a pipeline problem where we feed sequences in at a rate of `P / prefill_latency` and consume them at a rate of `B * G / (generate_latency * median_decode_length)`. We had calculated `910ms` per prefill step and `19ms` per decode step at batch size 43 (let's call that 32). Therefore we need `P / 0.91 = 32 * G / (0.019 * 512)` or `P = 3G`, i.e. we need about 3 times more prefill servers than generation servers!
+This is kind of a fun question. Let $P$ be the number of prefill servers and $G$ be the number of generate servers. So generally speaking, this is a pipeline problem where we feed sequences in at a rate of `P / prefill_latency` and consume them at a rate of `B * G / (generate_latency * median_decode_length)`. We had calculated `910ms` per prefill step and `19ms` per decode step at batch size 43. Therefore we need `P / 0.91 = 43 * G / (0.019 * 512)` or `P = 4G`, i.e. we need about 4 times as many prefill servers as generation servers!
 
 {% enddetails %}
 
@@ -328,18 +328,17 @@ def get_max_batch_size(
     sequence_length: int,
     param_size: float,
 ) -> int:
-  batch_sizes = np.arange(1, 1024, 4)
+  batch_sizes = np.arange(1, 1024)
   kv_sizes = kv_cache_size(sequence_length * batch_sizes)
   required_chips = min_topology(kv_sizes + param_size)
-  max_idx = np.where(required_chips <= num_chips)[0][-1]
-  return max_idx
+  return batch_sizes[required_chips <= num_chips].max()
 
-max_idx = get_max_batch_size(
+max_batch_size = get_max_batch_size(
     num_chips=num_chips,
     sequence_length=sequence_length,
     param_size=param_size,
 )  # get the largest batch size that can fit
-batch_sizes = np.arange(1, 512, 1)[:max_idx]
+batch_sizes = np.arange(1, max_batch_size + 1)
 kv_sizes = kv_cache_size(sequence_length * batch_sizes)
 
 kv_comms_time = kv_sizes / (num_chips * hbm_bandwidth)
@@ -347,7 +346,7 @@ kv_comms_time = kv_sizes / (num_chips * hbm_bandwidth)
 param_comms_time = param_size / (num_chips * hbm_bandwidth)
 param_comms_time = np.asarray([param_comms_time] * batch_sizes.shape[0])
 
-flops_time = 2 * param_size * batch_sizes / (num_chips * flops)  # roughly true in a 2ND sense
+flops_time = 2 * param_count * batch_sizes / (num_chips * flops)  # roughly true in a 2ND sense
 
 mlp_time = np.maximum(flops_time, param_comms_time)
 attn_time = kv_comms_time  # always bandwidth-bound for generate

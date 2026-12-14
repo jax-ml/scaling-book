@@ -26,7 +26,7 @@ PEAK_FLOPS = 4.59e14
 W_ICI = PEAK_FLOPS / 2550
 BATCH_SIZES = [10 ** (1 + 7 * i / 63) for i in range(64)]
 MATH_PER_B = 4 * D_MODEL * D_FF / (N_CHIPS * PEAK_FLOPS)  # T_math / B.
-INITIAL_FSDP = 512  # Crosses over near B = 4e5, as the chapter predicts.
+INITIAL_FSDP = 512  # Crosses over near B = 6.5e5, as the chapter says.
 
 FONT = ('-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, '
         '"Helvetica Neue", Arial, sans-serif')
@@ -47,8 +47,13 @@ LIGHT_THEME = {
 
 
 def mesh_axes(n: int) -> int:
-  """Number of 16-wide mesh axes an n-way sharding spans (0 if unsharded)."""
-  return math.ceil(math.log(n, MESH_AXIS) - 1e-9) if n > 1 else 0
+  """Number of 16-wide mesh axes whose bandwidth an n-way sharding can use.
+
+  FSDP and TP share the 3 mesh axes, so only count axes a sharding fully owns
+  (e.g. 512 = 16 x 16 x 2 gets 2 axes, leaving 1 for 8-way TP). Anything
+  sharded gets at least one.
+  """
+  return max(1, math.floor(math.log(n, MESH_AXIS) + 1e-9)) if n > 1 else 0
 
 
 def sharding_times(fsdp: int) -> tuple[list[float], float | None]:

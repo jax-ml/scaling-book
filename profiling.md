@@ -230,7 +230,7 @@ Here we've zoomed into the FFW block. You'll see the up-projection Op is a fusio
 
 **How long do we expect this to take?** First of all, our batch size per data parallel shard is `8 * 1024 = 8192`, so we should be solidly compute-bound. This is on 8 TPU v2 cores, so we expect it to take about `2 * 32 * 1024 * 8192 * 32768 / (23e12 * 8) = 95.6ms` which is pretty much exactly how long it takes (96ms). That's great! That means we're getting fantastic FLOPs utilization!
 
-Note that Google Colab no longer hands out TPU v2-8 slices. To get a real 8-core slice to follow along, you can use [Kaggle](https://www.kaggle.com/), which still provides them for free, or provision an 8-core slice on GCP.<d-footnote>If you only want to play around with sharding on fake problems, you can also fake 8 devices on CPU with `import jax; jax.config.update("jax_num_cpu_devices", 8)` (requires jax >= 0.4.27ish) and then `print(jax.devices())`. This only works for toy problems and won't reflect real performance.</d-footnote>
+Note that Google Colab no longer hands out TPU v2-8 slices. To get a real 8-core slice to follow along, you can use [Kaggle](https://www.kaggle.com/), which still provides them for free, or provision an 8-core slice on GCP.<d-footnote>If you only want to play around with sharding on fake problems, you can also fake 8 devices on CPU with `import jax; jax.config.update("jax_num_cpu_devices", 8)` (requires jax >= 0.5.0) and then `print(jax.devices())`. This only works for toy problems and won't reflect real performance.</d-footnote>
 
 **What about communication?** You'll notice the little fusion hidden at the end of the second matmul. If we click on it, you'll see
 

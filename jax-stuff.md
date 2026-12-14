@@ -2,7 +2,7 @@
 layout: distill
 title: "Programming TPUs in JAX"
 # permalink: /main/
-description: "How to use JAX to program TPUs efficiently! Much of this section is taken from <a href='https://jax.readthedocs.io/en/latest/jep/14273-shard-map.html'>here</a>. You can run the code examples in this section with free TPUs on <a href='https://colab.sandbox.google.com/'>Google Colab</a>."
+description: "How to use JAX to program TPUs efficiently! Much of this section is taken from <a href='https://jax.readthedocs.io/en/latest/jep/14273-shard-map.html'>here</a>. You can run the code examples in this section with free TPUs on <a href='https://colab.research.google.com/'>Google Colab</a>."
 date: 2025-02-04
 future: true
 htmlwidgets: true
@@ -101,7 +101,7 @@ Correspondingly, JAX provides APIs for each of these modes:
 
 <h3 id="auto-sharding-mode">Auto sharding mode</h3>
 
-`jax.jit` plays two roles inside JAX. As the name suggests, it "just-in-time" compiles a function from Python into bytecode (via XLA/HLO/LLO) so it runs faster. But if the input is sharded or the user specifies an `in_sharding` or `out_sharding`, it also lets XLA distribute the computation across multiple devices and add communication as needed. For example, here's how you could write a sharded matmul using `jax.jit`:
+`jax.jit` plays two roles inside JAX. As the name suggests, it "just-in-time" compiles a function from Python into bytecode (via XLA/HLO/LLO) so it runs faster. But if the input is sharded or the user specifies `in_shardings` or `out_shardings`, it also lets XLA distribute the computation across multiple devices and add communication as needed. For example, here's how you could write a sharded matmul using `jax.jit`:
 
 ```py
 import jax
@@ -139,7 +139,7 @@ This will run automatically with any sharding and partition the computation acro
 Using our notation from previous sections, this will likely do something like
 
 1. Out[B<sub>X</sub>, F] { U<sub>Y</sub> } = In[B<sub>X</sub>, D<sub>Y</sub>] \*<sub>D</sub> W[D<sub>Y</sub>, F]
-2. Out[B<sub>X</sub>, F] = **AllReduce**(Out[B<sub>X</sub>, F] { U<sub>Y</sub> })
+2. Out[B<sub>X</sub>, F] = **AllReduce**<sub>Y</sub>(Out[B<sub>X</sub>, F] { U<sub>Y</sub> })
 
 `jax.jit` will add this for us automatically! We can actually print the HLO with `jit_matmul.as_text()` and see the following HLO (abbreviated dramatically):
 
@@ -365,7 +365,7 @@ Now here are a couple of useful worked problems to try and implement using `jax.
 
 ## Worked Problems
 
-Here are some random JAX-related problems. I'll add some more later. For all of these, you'll need some number of TPUs. Colab no longer hands out TPU v2-8 slices, so use [Kaggle](https://www.kaggle.com/) (which still provides them for free) or an 8-core GCP slice.<d-footnote>If you just want to emulate a mesh on fake problems, you can also fake 8 devices on CPU with `import jax; jax.config.update('jax_num_cpu_devices', 8)` (requires jax >= 0.4.27ish), though this won't reflect real performance.</d-footnote> From now on, we'll assume you have N devices available.
+Here are some random JAX-related problems. I'll add some more later. For all of these, you'll need some number of TPUs. Colab no longer hands out TPU v2-8 slices, so use [Kaggle](https://www.kaggle.com/) (which still provides them for free) or an 8-core GCP slice.<d-footnote>If you just want to emulate a mesh on fake problems, you can also fake 8 devices on CPU with `import jax; jax.config.update('jax_num_cpu_devices', 8)` (requires jax >= 0.5.0), though this won't reflect real performance.</d-footnote> From now on, we'll assume you have N devices available.
 
 **Question 1:** Let **A** be an array of activations of shape float32[S<sub>X</sub>, D<sub>Y</sub>] with `X * Y = N`. Do the following:
 

@@ -31,7 +31,8 @@ jobs:
       - name: Setup Ruby
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '3.4.5'
+          # Don't pin a patch release; newer runner images only ship the latest one.
+          ruby-version: '3.4'
           bundler-cache: true
 
       - name: Deploy
